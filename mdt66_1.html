@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MDT-66 · Terminal EMS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Oswald:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0b0f10;
+    --panel: #121a1c;
+    --panel-2: #0e1416;
+    --line: #223034;
+    --amber: #ffb000;
+    --amber-dim: #7a5800;
+    --red: #e23b3b;
+    --green: #3ecf8e;
+    --text: #d8e2e0;
+    --text-dim: #7c9490;
+    --mono: 'JetBrains Mono', monospace;
+    --disp: 'Oswald', sans-serif;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html{scroll-behavior:smooth;}
+  body{
+    background:
+      radial-gradient(ellipse at top left, rgba(255,176,0,0.04), transparent 50%),
+      var(--bg);
+    color:var(--text);
+    font-family:var(--mono);
+    font-size:15px;
+    line-height:1.6;
+    min-height:100vh;
+  }
+  ::selection{background:var(--amber); color:#0b0f10;}
+
+  /* ---------- scanlines / crt texture ---------- */
+  .crt-overlay{
+    position:fixed; inset:0; pointer-events:none; z-index:999;
+    background:repeating-linear-gradient(
+      to bottom, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px,
+      transparent 1px, transparent 3px
+    );
+    opacity:.5;
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation-duration:0.001ms !important; animation-iteration-count:1 !important; transition-duration:0.001ms !important;}
+  }
+
+  /* ---------- top bar ---------- */
+  .topbar{
+    position:sticky; top:0; z-index:50;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:10px 20px;
+    background:var(--panel-2);
+    border-bottom:1px solid var(--line);
+    font-size:12px;
+    letter-spacing:.06em;
+    color:var(--text-dim);
+  }
+  .topbar .unit{color:var(--amber); font-weight:600;}
+  .status-lights{display:flex; gap:14px; align-items:center;}
+  .light{display:flex; align-items:center; gap:6px;}
+  .dot{width:8px; height:8px; border-radius:50%; background:var(--text-dim); box-shadow:none;}
+  .dot.on-green{background:var(--green); box-shadow:0 0 8px var(--green); animation:pulse 2.4s infinite;}
+  .dot.on-amber{background:var(--amber); box-shadow:0 0 8px var(--amber);}
+  .dot.on-red{background:var(--red); box-shadow:0 0 8px var(--red); animation:pulse 1s infinite;}
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.35;}}
+  #clock{font-variant-numeric:tabular-nums;}
+
+  /* ---------- layout ---------- */
+  .shell{display:flex; min-height:calc(100vh - 41px);}
+  nav.sidebar{
+    width:230px; flex-shrink:0;
+    background:var(--panel-2);
+    border-right:1px solid var(--line);
+    padding:18px 0;
+    position:sticky; top:41px; height:calc(100vh - 41px); overflow-y:auto;
+  }
+  nav.sidebar .grp-label{
+    font-size:10px; letter-spacing:.15em; color:var(--text-dim);
+    padding:14px 20px 6px; text-transform:uppercase;
+  }
+  nav.sidebar a{
+    display:flex; align-items:center; gap:10px;
+    padding:9px 20px;
+    color:var(--text);
+    text-decoration:none;
+    font-size:13px;
+    border-left:2px solid transparent;
+    transition:background .15s, border-color .15s, color .15s;
+  }
+  nav.sidebar a .code{color:var(--text-dim); font-size:11px; width:34px; flex-shrink:0;}
+  nav.sidebar a:hover{background:rgba(255,176,0,0.06); color:var(--amber);}
+  nav.sidebar a.active{border-left-color:var(--amber); background:rgba(255,176,0,0.08); color:var(--amber);}
+  nav.sidebar a.active .code{color:var(--amber);}
+
+  main{flex:1; min-width:0; padding:0 0 80px;}
+
+  /* ---------- hero / dispatch call ---------- */
+  .hero{
+    margin:24px 24px 40px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:2px;
+    padding:28px 30px;
+    position:relative;
+    overflow:hidden;
+  }
+  .hero::before{
+    content:"";
+    position:absolute; left:0; top:0; bottom:0; width:4px;
+    background:var(--red);
+    animation:pulse 1.4s infinite;
+  }
+  .hero-tag{
+    font-size:11px; letter-spacing:.18em; color:var(--red);
+    display:flex; align-items:center; gap:8px; margin-bottom:14px;
+  }
+  .cursor-blink{display:inline-block; width:8px; height:14px; background:var(--red); animation:blink 1s step-end infinite;}
+  @keyframes blink{50%{opacity:0;}}
+  .hero h1{
+    font-family:var(--disp); font-weight:700; text-transform:uppercase;
+    font-size:clamp(28px, 4vw, 46px); letter-spacing:.02em; color:var(--text);
+    margin-bottom:10px;
+  }
+  .hero h1 span{color:var(--amber);}
+  .hero p.lead{color:var(--text-dim); max-width:620px; font-size:14px;}
+  .hero-meta{
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
+    gap:14px; margin-top:24px; border-top:1px dashed var(--line); padding-top:18px;
+  }
+  .hero-meta div{font-size:11px; color:var(--text-dim); letter-spacing:.08em;}
+  .hero-meta div b{display:block; color:var(--amber); font-size:15px; font-family:var(--disp); letter-spacing:0; margin-top:3px; text-transform:none;}
+
+  /* ---------- sections ---------- */
+  section{padding:10px 24px 46px; max-width:960px;}
+  section h2{
+    font-family:var(--disp); text-transform:uppercase; letter-spacing:.03em;
+    font-size:22px; color:var(--amber);
+    display:flex; align-items:baseline; gap:10px;
+    margin-bottom:6px;
+    scroll-margin-top:60px;
+  }
+  section h2 small{font-family:var(--mono); font-size:11px; color:var(--text-dim); letter-spacing:.1em;}
+  section .section-intro{color:var(--text-dim); font-size:13.5px; max-width:680px; margin-bottom:22px;}
+  section hr.rule{border:none; border-top:1px solid var(--line); margin:36px 0;}
+
+  h3.sub{font-family:var(--disp); font-size:16px; letter-spacing:.02em; color:var(--text); text-transform:uppercase; margin:26px 0 12px;}
+  h3.sub:first-of-type{margin-top:0;}
+
+  p{margin-bottom:10px; font-size:13.5px;}
+  ul.plain{list-style:none; margin-bottom:12px;}
+  ul.plain li{font-size:13.5px; padding-left:16px; position:relative; margin-bottom:6px;}
+  ul.plain li::before{content:"›"; position:absolute; left:0; color:var(--amber);}
+
+  /* ---------- code table (radio codes) ---------- */
+  .code-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); margin-bottom:8px;}
+  .code-cell{background:var(--panel); padding:10px 14px; display:flex; gap:10px; align-items:baseline;}
+  .code-cell .code-id{color:var(--amber); font-weight:700; font-size:13px; flex-shrink:0; min-width:52px;}
+  .code-cell .code-desc{font-size:12.5px; color:var(--text);}
+  .code-cell.urgent .code-id{color:var(--red);}
+
+  /* ---------- protocol card ---------- */
+  .protocol{
+    background:var(--panel); border:1px solid var(--line); border-radius:2px;
+    margin-bottom:16px; overflow:hidden;
+  }
+  .protocol-head{
+    display:flex; justify-content:space-between; align-items:center;
+    padding:12px 16px; background:var(--panel-2); cursor:pointer;
+    user-select:none;
+  }
+  .protocol-head h4{font-family:var(--disp); font-size:14.5px; letter-spacing:.03em; text-transform:uppercase; color:var(--text);}
+  .protocol-head .sev{font-size:10px; letter-spacing:.1em; padding:3px 8px; border-radius:2px;}
+  .sev-critical{background:rgba(226,59,59,0.15); color:var(--red); border:1px solid rgba(226,59,59,0.4);}
+  .sev-urgent{background:rgba(255,176,0,0.15); color:var(--amber); border:1px solid rgba(255,176,0,0.4);}
+  .sev-standard{background:rgba(62,207,142,0.15); color:var(--green); border:1px solid rgba(62,207,142,0.4);}
+  .protocol-body{
+    max-height:0; overflow:hidden; transition:max-height .3s ease, padding .3s ease;
+    padding:0 16px;
+  }
+  .protocol.open .protocol-body{max-height:600px; padding:14px 16px 18px;}
+  .protocol-head .chev{color:var(--text-dim); transition:transform .25s; font-size:12px;}
+  .protocol.open .chev{transform:rotate(90deg); color:var(--amber);}
+  .protocol-body ol{margin-left:18px; font-size:13px;}
+  .protocol-body ol li{margin-bottom:7px;}
+  .protocol-body ol li b{color:var(--amber);}
+
+  /* ---------- medications ---------- */
+  .med-grid{display:grid; grid-template-columns:1fr 1fr; gap:20px;}
+  @media (max-width:640px){.med-grid{grid-template-columns:1fr;}}
+  .med-box{background:var(--panel); border:1px solid var(--line); padding:16px 18px;}
+  .med-box h4{font-family:var(--disp); font-size:14px; text-transform:uppercase; color:var(--amber); margin-bottom:10px; letter-spacing:.03em;}
+  .med-box ul{list-style:none;}
+  .med-box li{padding:8px 0; border-bottom:1px dotted var(--line);}
+  .med-box li:last-child{border-bottom:none;}
+  .med-box li .med-name{color:var(--text); font-weight:700; font-size:13px;}
+  .med-box li .med-use{display:block; color:var(--text-dim); font-size:12px; margin-top:2px;}
+  .med-disclaimer{
+    margin-top:20px; padding:12px 16px; border:1px dashed var(--line);
+    font-size:11.5px; color:var(--text-dim); background:var(--panel-2);
+  }
+
+  /* ---------- equipment list ---------- */
+  .equip-grid{display:grid; grid-template-columns:1fr 1fr; gap:20px;}
+  @media (max-width:640px){.equip-grid{grid-template-columns:1fr;}}
+  .equip-box{background:var(--panel); border:1px solid var(--line); padding:16px 18px;}
+  .equip-box h4{font-family:var(--disp); font-size:14px; text-transform:uppercase; color:var(--amber); margin-bottom:10px; letter-spacing:.03em;}
+  .equip-box ul{list-style:none;}
+  .equip-box li{font-size:13px; padding:5px 0; border-bottom:1px dotted var(--line); display:flex; justify-content:space-between;}
+  .equip-box li:last-child{border-bottom:none;}
+  .equip-box li .qty{color:var(--text-dim); font-size:11.5px;}
+
+  /* ---------- steps / procedure timeline ---------- */
+  .proc-step{display:flex; gap:16px; margin-bottom:22px; position:relative;}
+  .proc-step .num{
+    font-family:var(--disp); font-size:20px; color:var(--amber);
+    width:38px; flex-shrink:0; text-align:right; opacity:.7;
+  }
+  .proc-step .line{
+    position:absolute; left:19px; top:30px; bottom:-22px; width:1px; background:var(--line);
+  }
+  .proc-step:last-child .line{display:none;}
+  .proc-step .content h4{font-family:var(--disp); font-size:14.5px; text-transform:uppercase; margin-bottom:4px; letter-spacing:.02em;}
+  .proc-step .content p{font-size:13px; color:var(--text-dim); margin-bottom:0;}
+
+  /* ---------- glossary ---------- */
+  .gloss{border-top:1px solid var(--line);}
+  .gloss-row{display:flex; gap:18px; padding:10px 0; border-bottom:1px solid var(--line); align-items:baseline;}
+  .gloss-row dt{color:var(--amber); font-size:13px; font-weight:700; width:150px; flex-shrink:0;}
+  .gloss-row dd{font-size:13px; color:var(--text-dim);}
+
+  /* ---------- footer ---------- */
+  footer{
+    border-top:1px solid var(--line); padding:22px 24px; text-align:center;
+    color:var(--text-dim); font-size:11px; letter-spacing:.06em;
+  }
+
+  /* ---------- mobile nav toggle ---------- */
+  .nav-toggle{display:none;}
+  @media (max-width:860px){
+    .shell{flex-direction:column;}
+    nav.sidebar{
+      width:100%; height:auto; position:static; padding:0;
+      display:none;
+    }
+    nav.sidebar.open{display:block; padding:10px 0;}
+    .nav-toggle{
+      display:flex; align-items:center; gap:8px;
+      background:none; border:none; color:var(--amber); font-family:var(--mono);
+      font-size:12px; cursor:pointer; padding:4px 0;
+    }
+  }
+
+  a:focus-visible, button:focus-visible{outline:2px solid var(--amber); outline-offset:2px;}
+</style>
+</head>
+<body>
+<div class="crt-overlay"></div>
+
+<div class="topbar">
+  <div><span class="unit">UNITÉ 66</span> · MDT EN LIGNE</div>
+  <div class="status-lights">
+    <div class="light"><span class="dot on-green"></span>10-8 DISPO</div>
+    <div class="light"><span class="dot on-amber"></span>EN ROUTE</div>
+    <div class="light"><span class="dot on-red"></span>CODE 3</div>
+    <div id="clock">00:00:00</div>
+  </div>
+</div>
+
+<div class="shell">
+  <nav class="sidebar" id="sidebar">
+    <div class="grp-label">Navigation</div>
+    <a data-target="accueil" href="#accueil"><span class="code">00</span> Accueil</a>
+    <a data-target="codes" href="#codes"><span class="code">10</span> Codes radio</a>
+    <a data-target="protocoles" href="#protocoles"><span class="code">20</span> Protocoles médicaux</a>
+    <a data-target="equipement" href="#equipement"><span class="code">30</span> Équipement</a>
+    <a data-target="medicaments" href="#medicaments"><span class="code">35</span> Médicaments</a>
+    <a data-target="procedures" href="#procedures"><span class="code">40</span> Procédures d'intervention</a>
+    <a data-target="lexique" href="#lexique"><span class="code">50</span> Lexique &amp; formation</a>
+  </nav>
+
+  <main>
+    <button class="nav-toggle" id="navToggle" style="margin:14px 0 0 20px;">☰ MENU</button>
+
+    <section id="accueil" style="padding-top:0;">
+      <div class="hero">
+        <div class="hero-tag"><span class="cursor-blink"></span> APPEL ENTRANT — PRIORITÉ HAUTE</div>
+        <h1>MDT-66 <span>// Terminal EMS</span></h1>
+        <p class="lead">Bibliothèque de référence pour le roleplay paramedic sur FiveM : codes radio, protocoles médicaux, équipement et procédures d'intervention, présentés comme un vrai terminal embarqué. Consultez, formez-vous, intervenez.</p>
+        <div class="hero-meta">
+          <div>SECTIONS<b>6</b></div>
+          <div>PROTOCOLES RÉFÉRENCÉS<b>7</b></div>
+          <div>CODES RADIO<b>36</b></div>
+          <div>STATUT TERMINAL<b style="color:var(--green);">OPÉRATIONNEL</b></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="codes">
+      <h2>Codes radio <small>// SECTION 10</small></h2>
+      <p class="section-intro">Codes EMS officiels. À connaître par cœur avant toute prise de service — la clarté radio sauve des secondes précieuses en RP comme en vrai.</p>
+
+      <h3 class="sub">Codes d'état et de communication</h3>
+      <div class="code-grid">
+        <div class="code-cell"><span class="code-id">10-1</span><span class="code-desc">Changer de fréquence radio</span></div>
+        <div class="code-cell"><span class="code-id">10-3</span><span class="code-desc">Stopper la transmission</span></div>
+        <div class="code-cell"><span class="code-id">10-4</span><span class="code-desc">Message reçu et compris</span></div>
+        <div class="code-cell"><span class="code-id">10-5</span><span class="code-desc">Relayer un message</span></div>
+        <div class="code-cell"><span class="code-id">10-6</span><span class="code-desc">Occupé, mais disponible en cas d'urgence</span></div>
+        <div class="code-cell"><span class="code-id">10-9</span><span class="code-desc">Répétez le dernier message</span></div>
+        <div class="code-cell"><span class="code-id">10-10</span><span class="code-desc">Pause de service (pause repas, etc.)</span></div>
+        <div class="code-cell"><span class="code-id">10-11</span><span class="code-desc">Annonce d'un contrôle routier</span></div>
+        <div class="code-cell"><span class="code-id">10-19</span><span class="code-desc">Retour à la base / à l'hôpital</span></div>
+        <div class="code-cell"><span class="code-id">10-20</span><span class="code-desc">Localisation actuelle</span></div>
+        <div class="code-cell"><span class="code-id">10-21</span><span class="code-desc">Appel téléphonique demandé</span></div>
+        <div class="code-cell"><span class="code-id">10-22</span><span class="code-desc">Annulez la mission</span></div>
+        <div class="code-cell"><span class="code-id">10-23</span><span class="code-desc">Arrivée sur les lieux</span></div>
+        <div class="code-cell"><span class="code-id">10-26</span><span class="code-desc">Message bien reçu</span></div>
+        <div class="code-cell"><span class="code-id">10-27</span><span class="code-desc">Vérification d'identité</span></div>
+        <div class="code-cell"><span class="code-id">10-41</span><span class="code-desc">Disponible en service</span></div>
+        <div class="code-cell"><span class="code-id">10-42</span><span class="code-desc">Hors service</span></div>
+      </div>
+
+      <h3 class="sub">Codes médicaux et interventions</h3>
+      <div class="code-grid">
+        <div class="code-cell"><span class="code-id">10-50</span><span class="code-desc">Accident de la route</span></div>
+        <div class="code-cell"><span class="code-id">10-52</span><span class="code-desc">Demande d'ambulance</span></div>
+        <div class="code-cell"><span class="code-id">10-55</span><span class="code-desc">Personne inconsciente</span></div>
+        <div class="code-cell"><span class="code-id">10-56</span><span class="code-desc">Tentative de suicide</span></div>
+        <div class="code-cell"><span class="code-id">10-70</span><span class="code-desc">Feu en cours (nécessite souvent l'intervention des pompiers)</span></div>
+        <div class="code-cell"><span class="code-id">10-99</span><span class="code-desc">Urgence médicale maximale</span></div>
+      </div>
+
+      <h3 class="sub">Codes spécifiques aux soins médicaux</h3>
+      <div class="code-grid">
+        <div class="code-cell urgent"><span class="code-id">Code bleu</span><span class="code-desc">Arrêt cardiaque (nécessite réanimation)</span></div>
+        <div class="code-cell urgent"><span class="code-id">Code rouge</span><span class="code-desc">Blessure grave avec danger de mort</span></div>
+        <div class="code-cell urgent"><span class="code-id">Code jaune</span><span class="code-desc">Blessure modérée mais stable</span></div>
+        <div class="code-cell"><span class="code-id">Code vert</span><span class="code-desc">Blessure légère</span></div>
+        <div class="code-cell urgent"><span class="code-id">Code noir</span><span class="code-desc">Décès constaté</span></div>
+      </div>
+
+      <h3 class="sub">Codes d'urgence et de sécurité</h3>
+      <div class="code-grid">
+        <div class="code-cell"><span class="code-id">Code 1</span><span class="code-desc">Intervention non urgente</span></div>
+        <div class="code-cell"><span class="code-id">Code 2</span><span class="code-desc">Intervention urgente, mais sans sirène</span></div>
+        <div class="code-cell urgent"><span class="code-id">Code 3</span><span class="code-desc">Intervention d'urgence avec sirène et gyrophare</span></div>
+        <div class="code-cell"><span class="code-id">Code 4</span><span class="code-desc">Situation sous contrôle</span></div>
+        <div class="code-cell urgent"><span class="code-id">Code 5</span><span class="code-desc">Scène dangereuse, attendre l'accord des forces de l'ordre</span></div>
+        <div class="code-cell"><span class="code-id">Code 6</span><span class="code-desc">Intervention avec précaution</span></div>
+        <div class="code-cell"><span class="code-id">Code 7</span><span class="code-desc">Pause repas</span></div>
+        <div class="code-cell"><span class="code-id">Code 9</span><span class="code-desc">Alerte générale sur une zone</span></div>
+        <div class="code-cell urgent"><span class="code-id">Code 99</span><span class="code-desc">Demande de renforts immédiats</span></div>
+      </div>
+
+      <p style="margin-top:16px; color:var(--text-dim); font-size:12.5px; font-style:italic;">Conseil RP : utilisez ces codes clairement et efficacement pour des communications rapides, professionnelles et réalistes en service.</p>
+    </section>
+
+    <section id="protocoles">
+      <h2>Protocoles médicaux <small>// SECTION 20</small></h2>
+      <p class="section-intro">Sept protocoles de référence, du triage à la prise en charge cardiaque. Cliquez sur un protocole pour dérouler la procédure complète.</p>
+
+      <div class="protocol" data-open="true">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Triage START</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-urgent">TRI PRIORITAIRE</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li><b>Marche.</b> Les victimes capables de marcher sont classées <i>vertes</i> (mineures) et regroupées à l'écart.</li>
+            <li><b>Respiration.</b> Si absente après ouverture des voies aériennes → <i>noir</i> (décédé). Si présente mais &gt;30/min → <i>rouge</i> (immédiat).</li>
+            <li><b>Circulation.</b> Pouls radial absent ou temps de recoloration capillaire &gt;2s → <i>rouge</i>.</li>
+            <li><b>État de conscience.</b> Incapable d'obéir à des ordres simples → <i>rouge</i>. Sinon → <i>jaune</i> (différé).</li>
+            <li>Réévaluer en continu : une victime peut changer de catégorie.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="protocol">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Arrêt cardio-respiratoire (RCR)</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-critical">CRITIQUE</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li>Confirmer l'absence de réponse et de respiration normale (max 10 secondes d'observation).</li>
+            <li>Annoncer <b>Code 99</b> par radio et demander un défibrillateur.</li>
+            <li>Débuter les compressions thoraciques : 30 compressions à 100–120/min, profondeur 5–6 cm.</li>
+            <li>Alterner avec 2 insufflations si formé et matériel disponible.</li>
+            <li>Dès réception du défibrillateur : analyser le rythme, choquer si indiqué, reprendre immédiatement la RCR.</li>
+            <li>Poursuivre le cycle jusqu'à reprise de circulation spontanée ou relève par un niveau de soins supérieur.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="protocol">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Hémorragie sévère</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-critical">CRITIQUE</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li>Appliquer une pression directe ferme sur la plaie avec un pansement compressif.</li>
+            <li>Si l'hémorragie persiste et que la plaie est sur un membre : poser un garrot 5 à 7 cm au-dessus de la plaie.</li>
+            <li>Noter l'heure de pose du garrot — elle doit être transmise à chaque transfert de soins.</li>
+            <li>Surveiller les signes de choc hypovolémique : pâleur, tachycardie, confusion.</li>
+            <li>Ne jamais desserrer un garrot déjà posé sur le terrain.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="protocol">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Traumatisme crânien</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-urgent">URGENT</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li>Stabiliser la nuque manuellement dès le contact si un mécanisme à haute énergie est suspecté.</li>
+            <li>Évaluer l'état de conscience avec l'échelle de Glasgow (ouverture des yeux, réponse verbale, réponse motrice).</li>
+            <li>Surveiller pupilles : asymétrie ou non-réactivité = signe d'alerte majeur.</li>
+            <li>Immobiliser sur plan dur avec collier cervical avant tout transport.</li>
+            <li>Réévaluer l'état neurologique toutes les 5 minutes durant le transport.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="protocol">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Blessure par arme à feu / arme blanche</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-critical">CRITIQUE</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li>Ne jamais approcher tant que la scène n'est pas sécurisée par les forces de l'ordre (Code 5 si doute).</li>
+            <li>Repérer les orifices d'entrée <i>et</i> de sortie potentiels — ne pas se limiter à la première plaie visible.</li>
+            <li>Contrôler l'hémorragie en priorité (pression directe, garrot si membre).</li>
+            <li>Si plaie thoracique : appliquer un pansement occlusif à trois côtés pour limiter le risque de pneumothorax.</li>
+            <li>Transport rapide (Code 3) vers l'établissement adapté — ne pas retarder pour des soins non vitaux.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="protocol">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Détresse respiratoire</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-urgent">URGENT</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li>Installer la victime en position semi-assise si aucun traumatisme ne l'interdit.</li>
+            <li>Administrer de l'oxygène si disponible et évaluer la fréquence respiratoire.</li>
+            <li>Rechercher une cause réversible : corps étranger, allergie, traumatisme thoracique.</li>
+            <li>Préparer une assistance ventilatoire si la respiration devient inefficace.</li>
+            <li>Transport sans délai si aggravation ou cyanose visible.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="protocol">
+        <div class="protocol-head" onclick="toggleProtocol(this)">
+          <h4>Choc / malaise général</h4>
+          <div style="display:flex; align-items:center; gap:10px;"><span class="sev sev-standard">STANDARD</span><span class="chev">▶</span></div>
+        </div>
+        <div class="protocol-body">
+          <ol>
+            <li>Allonger la victime, jambes légèrement surélevées si aucune contre-indication.</li>
+            <li>Couvrir pour limiter la perte de chaleur.</li>
+            <li>Surveiller pouls, respiration et état de conscience toutes les 3 à 5 minutes.</li>
+            <li>Rechercher la cause : déshydratation, hypoglycémie, réaction allergique, douleur intense.</li>
+            <li>Transporter en position d'attente si l'état ne s'améliore pas rapidement.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="equipement">
+      <h2>Équipement <small>// SECTION 30</small></h2>
+      <p class="section-intro">Contenu type du sac d'intervention et du véhicule EMS. À vérifier en début de service.</p>
+      <div class="equip-grid">
+        <div class="equip-box">
+          <h4>Sac d'intervention</h4>
+          <ul>
+            <li>Pansements compressifs <span class="qty">x6</span></li>
+            <li>Garrots tactiques <span class="qty">x2</span></li>
+            <li>Collier cervical ajustable <span class="qty">x1</span></li>
+            <li>Masque à oxygène + bouteille portable <span class="qty">x1</span></li>
+            <li>Ballon auto-remplisseur (BAVU) <span class="qty">x1</span></li>
+            <li>Kit de perfusion <span class="qty">x2</span></li>
+            <li>Ciseaux de secours <span class="qty">x1</span></li>
+            <li>Couverture de survie <span class="qty">x2</span></li>
+            <li>Gants stériles <span class="qty">x10 paires</span></li>
+          </ul>
+        </div>
+        <div class="equip-box">
+          <h4>Véhicule d'intervention</h4>
+          <ul>
+            <li>Défibrillateur semi-automatique <span class="qty">x1</span></li>
+            <li>Brancard principal <span class="qty">x1</span></li>
+            <li>Plan dur d'immobilisation <span class="qty">x1</span></li>
+            <li>Attelles gonflables <span class="qty">jeu complet</span></li>
+            <li>Réserve d'oxygène <span class="qty">2 bouteilles</span></li>
+            <li>Pharmacie d'urgence verrouillée <span class="qty">x1</span></li>
+            <li>Radio de secours <span class="qty">x1</span></li>
+            <li>Registre d'intervention <span class="qty">x1</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="medicaments">
+      <h2>Médicaments <small>// SECTION 35</small></h2>
+      <p class="section-intro">Médicaments couramment retrouvés en pharmacie hospitalière au Québec, regroupés par catégorie, avec leur utilité générale en contexte de soins. Nomenclature adaptée au réseau de la santé québécois.</p>
+
+      <div class="med-grid">
+        <div class="med-box">
+          <h4>Analgésiques &amp; anti-inflammatoires</h4>
+          <ul>
+            <li><span class="med-name">Acétaminophène (Tylenol)</span><span class="med-use">Douleur légère à modérée, fièvre</span></li>
+            <li><span class="med-name">Ibuprofène (Advil, Motrin)</span><span class="med-use">Douleur, inflammation, fièvre</span></li>
+            <li><span class="med-name">Kétorolac (Toradol)</span><span class="med-use">Douleur modérée à sévère, en alternative aux opioïdes</span></li>
+            <li><span class="med-name">Morphine</span><span class="med-use">Douleur sévère, traumatismes majeurs</span></li>
+            <li><span class="med-name">Fentanyl</span><span class="med-use">Douleur aiguë sévère, contexte préhospitalier ou chirurgical</span></li>
+          </ul>
+        </div>
+
+        <div class="med-box">
+          <h4>Cardiovasculaires</h4>
+          <ul>
+            <li><span class="med-name">Nitroglycérine</span><span class="med-use">Douleur thoracique, angine de poitrine</span></li>
+            <li><span class="med-name">AAS (Aspirine)</span><span class="med-use">Suspicion d'infarctus, prévention de caillots</span></li>
+            <li><span class="med-name">Adrénaline (épinéphrine)</span><span class="med-use">Arrêt cardiaque, choc anaphylactique sévère</span></li>
+            <li><span class="med-name">Amiodarone</span><span class="med-use">Trouble sévère du rythme cardiaque</span></li>
+            <li><span class="med-name">Atropine</span><span class="med-use">Fréquence cardiaque anormalement basse</span></li>
+            <li><span class="med-name">Adénosine</span><span class="med-use">Ralentir un rythme cardiaque très rapide (tachycardie supraventriculaire)</span></li>
+          </ul>
+        </div>
+
+        <div class="med-box">
+          <h4>Sédatifs &amp; anesthésiques</h4>
+          <ul>
+            <li><span class="med-name">Midazolam</span><span class="med-use">Sédation, crises convulsives prolongées</span></li>
+            <li><span class="med-name">Lorazépam (Ativan)</span><span class="med-use">Anxiété sévère, convulsions</span></li>
+            <li><span class="med-name">Kétamine</span><span class="med-use">Sédation ou anesthésie en contexte d'urgence</span></li>
+            <li><span class="med-name">Propofol</span><span class="med-use">Sédation en soins intensifs ou avant intubation</span></li>
+          </ul>
+        </div>
+
+        <div class="med-box">
+          <h4>Antidotes &amp; agents de réversion</h4>
+          <ul>
+            <li><span class="med-name">Naloxone (Narcan)</span><span class="med-use">Renverser une surdose aux opioïdes</span></li>
+            <li><span class="med-name">Charbon activé</span><span class="med-use">Limiter l'absorption de certaines substances toxiques</span></li>
+            <li><span class="med-name">Glucagon</span><span class="med-use">Hypoglycémie sévère</span></li>
+            <li><span class="med-name">Flumazénil</span><span class="med-use">Renverser un surdosage aux benzodiazépines</span></li>
+          </ul>
+        </div>
+
+        <div class="med-box">
+          <h4>Respiratoires</h4>
+          <ul>
+            <li><span class="med-name">Salbutamol (Ventolin)</span><span class="med-use">Crise d'asthme, bronchospasme</span></li>
+            <li><span class="med-name">Ipratropium (Atrovent)</span><span class="med-use">Bronchospasme, souvent combiné au salbutamol</span></li>
+            <li><span class="med-name">Oxygène médical</span><span class="med-use">Détresse respiratoire, hypoxie</span></li>
+          </ul>
+        </div>
+
+        <div class="med-box">
+          <h4>Solutés &amp; divers</h4>
+          <ul>
+            <li><span class="med-name">Solution saline (NaCl 0,9 %)</span><span class="med-use">Réhydratation, maintien de voie veineuse</span></li>
+            <li><span class="med-name">Dextrose 50 % (D50W)</span><span class="med-use">Hypoglycémie sévère</span></li>
+            <li><span class="med-name">Lactate Ringer</span><span class="med-use">Réhydratation en contexte de trauma ou de choc</span></li>
+            <li><span class="med-name">Ondansétron (Zofran)</span><span class="med-use">Nausées et vomissements</span></li>
+            <li><span class="med-name">Dimenhydrinate (Gravol)</span><span class="med-use">Nausées, vomissements, mal des transports</span></li>
+            <li><span class="med-name">Insuline</span><span class="med-use">Contrôle de la glycémie chez les patients diabétiques</span></li>
+            <li><span class="med-name">Héparine</span><span class="med-use">Prévention et traitement des caillots sanguins</span></li>
+          </ul>
+        </div>
+
+        <div class="med-box">
+          <h4>Antibiotiques</h4>
+          <ul>
+            <li><span class="med-name">Ceftriaxone</span><span class="med-use">Infections bactériennes sévères</span></li>
+            <li><span class="med-name">Amoxicilline</span><span class="med-use">Infections bactériennes courantes</span></li>
+            <li><span class="med-name">Pipéracilline-tazobactam (Tazocin)</span><span class="med-use">Infections bactériennes graves, à large spectre</span></li>
+            <li><span class="med-name">Vancomycine</span><span class="med-use">Infections résistantes, contexte hospitalier</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="med-disclaimer">Référence à usage RP uniquement, basée sur des médicaments couramment retrouvés dans les hôpitaux québécois — utilité générale à titre indicatif pour le jeu de rôle. Ne constitue pas un guide médical réel ; aucune information de dosage n'est fournie ici.</div>
+    </section>
+
+    <section id="procedures">
+      <h2>Procédures d'intervention <small>// SECTION 40</small></h2>
+      <p class="section-intro">Déroulé standard d'une intervention, de la réception de l'appel à la remise en service.</p>
+
+      <div class="proc-step">
+        <div class="num">01</div>
+        <div class="line"></div>
+        <div class="content">
+          <h4>Réception &amp; départ</h4>
+          <p>Accuser réception de l'appel par radio (10-4), confirmer la nature de l'intervention et le code de priorité, puis annoncer le départ (10-8 → en route).</p>
+        </div>
+      </div>
+      <div class="proc-step">
+        <div class="num">02</div>
+        <div class="line"></div>
+        <div class="content">
+          <h4>Sécurisation de la scène</h4>
+          <p>Évaluer les dangers avant d'approcher (circulation, agressivité, arme). Attendre l'accord des forces de l'ordre si la scène est classée Code 5.</p>
+        </div>
+      </div>
+      <div class="proc-step">
+        <div class="num">03</div>
+        <div class="line"></div>
+        <div class="content">
+          <h4>Bilan &amp; triage</h4>
+          <p>Réaliser un bilan rapide (conscience, respiration, circulation), appliquer le triage START si plusieurs victimes, prioriser les soins vitaux.</p>
+        </div>
+      </div>
+      <div class="proc-step">
+        <div class="num">04</div>
+        <div class="line"></div>
+        <div class="content">
+          <h4>Stabilisation</h4>
+          <p>Appliquer le protocole adapté à la situation, réévaluer les constantes régulièrement, préparer le conditionnement pour le transport.</p>
+        </div>
+      </div>
+      <div class="proc-step">
+        <div class="num">05</div>
+        <div class="line"></div>
+        <div class="content">
+          <h4>Transport</h4>
+          <p>Annoncer le code de transport (1, 2 ou 3), communiquer l'ETA à l'établissement receveur, surveiller en continu durant le trajet.</p>
+        </div>
+      </div>
+      <div class="proc-step">
+        <div class="num">06</div>
+        <div class="content">
+          <h4>Transfert &amp; remise en service</h4>
+          <p>Transmettre le bilan complet à l'équipe hospitalière, compléter le registre d'intervention, décontaminer le matériel, annoncer 10-8 (disponible).</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="lexique">
+      <h2>Lexique &amp; formation <small>// SECTION 50</small></h2>
+      <p class="section-intro">Vocabulaire courant en RP EMS, pour parler comme un vrai paramedic à l'antenne.</p>
+      <dl class="gloss">
+        <div class="gloss-row"><dt>ETA</dt><dd>Temps estimé avant arrivée sur les lieux ou à destination.</dd></div>
+        <div class="gloss-row"><dt>BAVU</dt><dd>Ballon Auto-remplisseur à Valve Unidirectionnelle, utilisé pour ventiler manuellement une victime.</dd></div>
+        <div class="gloss-row"><dt>Glasgow (GCS)</dt><dd>Échelle d'évaluation de l'état de conscience, notée de 3 à 15.</dd></div>
+        <div class="gloss-row"><dt>Code 5</dt><dd>Scène jugée dangereuse ; intervention suspendue jusqu'à sécurisation.</dd></div>
+        <div class="gloss-row"><dt>Bilan</dt><dd>Ensemble des constantes et observations relevées sur une victime.</dd></div>
+        <div class="gloss-row"><dt>Régulation</dt><dd>Centre de coordination qui répartit les appels entre les unités disponibles.</dd></div>
+        <div class="gloss-row"><dt>DOA</dt><dd>Décès constaté à l'arrivée de l'équipe (Dead On Arrival).</dd></div>
+        <div class="gloss-row"><dt>Garrot</dt><dd>Dispositif de compression circulaire posé sur un membre pour stopper une hémorragie massive.</dd></div>
+      </dl>
+    </section>
+  </main>
+</div>
+
+<footer>MDT-66 · Terminal de référence RP — usage communautaire FiveM, à adapter selon le règlement de votre serveur.<br>Fait par : Daisy Chicoine · Pour me contacter écrivez à luciferdawns sur Discord</footer>
+
+<script>
+  // Horloge en direct
+  function tick(){
+    const d = new Date();
+    document.getElementById('clock').textContent = d.toLocaleTimeString('fr-FR', {hour12:false});
+  }
+  tick();
+  setInterval(tick, 1000);
+
+  // Toggle protocoles
+  function toggleProtocol(headEl){
+    const card = headEl.parentElement;
+    const wasOpen = card.classList.contains('open');
+    card.classList.toggle('open', !wasOpen);
+  }
+  document.querySelectorAll('.protocol[data-open="true"]').forEach(p => p.classList.add('open'));
+
+  // Nav active state on scroll
+  const links = document.querySelectorAll('nav.sidebar a[data-target]');
+  const sections = Array.from(links).map(l => document.getElementById(l.dataset.target));
+  function updateActive(){
+    let current = sections[0];
+    const scrollPos = window.scrollY + 120;
+    sections.forEach(sec => { if(sec && sec.offsetTop <= scrollPos) current = sec; });
+    links.forEach(l => l.classList.toggle('active', current && l.dataset.target === current.id));
+  }
+  window.addEventListener('scroll', updateActive);
+  updateActive();
+
+  // Mobile nav toggle
+  const navToggle = document.getElementById('navToggle');
+  const sidebar = document.getElementById('sidebar');
+  navToggle.addEventListener('click', () => sidebar.classList.toggle('open'));
+  links.forEach(l => l.addEventListener('click', () => sidebar.classList.remove('open')));
+</script>
+</body>
+</html>
